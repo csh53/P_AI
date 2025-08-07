@@ -1,0 +1,79 @@
+#include <Arduino.h>            // ✅ 반드시 포함해야 기본 함수 사용 가능
+#include "model.h"              // ✅ Colab에서 만든 TFLite 모델 헤더
+#include <tflm_esp32.h>         // ✅ ESP32용 TensorFlow Lite Micro 런타임
+#include <eloquent_tinyml.h>    // ✅ TinyML 인터페이스
+
+
+#define NUM_OPS 5
+#define TENSOR_ARENA_SIZE 2000
+#define INPUTS 8
+#define CASES 3  // 입력 케이스 수
+
+Eloquent::TF::Sequential<NUM_OPS, TENSOR_ARENA_SIZE> model;
+
+// 정규화용 평균
+float mean[INPUTS] = {
+  1210.4341906, 970.66263238, 958.85627837, 1604.8517398,
+  1048.5809380, 15.669742814, 48.98214826, 0.83387564297
+};
+
+// 정규화용 표준편차 (std → stds 로 이름 변경!)
+float stds[INPUTS] = {
+  238.46112915, 265.07738649, 265.70210517, 299.90553094,
+  401.00886563, 4.7648795303, 15.284702553, 0.17677893457
+};
+
+// 테스트용 입력값 집합 (정규화 전)
+float input_raw_set[CASES][INPUTS] = {
+  {1300, 1050, 800, 1100, 950, 19.5, 47.0, 0.85},    // 정상 예시
+  {800, 700, 500, 800, 600, 16.0, 38.0, 0.7},        // 낮은 벤젠 예시
+  {3000, 500, 1200, 1500, 2000, 40.0, 90.0, 2.0}      // 극단치 (센서 고장 시뮬)
+};
+
+void setup() {
+  Serial.begin(115200);
+  delay(2000);
+  Serial.println("__MULTI-INPUT TINYML START__");
+
+  model.setNumInputs(INPUTS);
+  model.setNumOutputs(1);
+
+  model.resolver.AddFullyConnected();
+  model.resolver.AddRelu();
+  model.resolver.AddDequantize();
+  model.resolver.AddReshape();
+
+  while (!model.begin(model_tflite).isOk()) {
+    Serial.println(model.exception.toString());
+    delay(500);
+  }
+
+  Serial.println("Model successfully loaded.");
+}
+
+void loop() {
+  for (int case_num = 0; case_num < CASES; case_num++) {
+    float input[INPUTS];
+
+    // 정규화 처리
+    for (int i = 0; i < INPUTS; i++) {
+      input[i] = (input_raw_set[case_num][i] - mean[i]) / stds[i];
+    }
+
+    // 예측
+    if (!model.predict(input).isOk()) {
+      Serial.print("Prediction failed on case ");
+      Serial.println(case_num);
+      continue;
+    }
+
+    float result = model.output(0);
+    Serial.print("🧪 Case ");
+    Serial.print(case_num);
+    Serial.print(" → Predicted C6H6: ");
+    Serial.println(result);
+  }
+
+  Serial.println("---- END OF BATCH ----\n");
+  delay(5000);  // 반복 간격
+}
